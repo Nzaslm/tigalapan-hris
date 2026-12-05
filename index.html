@@ -269,6 +269,22 @@ function api(action, payload) {
   });
 }
 
+// Kirim ulang otomatis saat server Google sedang ramai (banyak karyawan absen bersamaan).
+// Aman: setiap absen/pengajuan membawa kunci idem, jadi pengiriman ulang tidak membuat data ganda.
+function apiUlang(a, p, onCoba) {
+  var jeda = [2000, 4000, 7000, 10000], i = 0;
+  function coba() {
+    return api(a, p).catch(function (e) {
+      var sementara = !e.code && navigator.onLine !== false && /sibuk|Gagal terhubung|Respon server tidak valid|too many|invoked/i.test(e.message);
+      if (!sementara || i >= jeda.length) throw e;
+      var t = jeda[i++] + Math.floor(Math.random() * 1500);
+      if (onCoba) onCoba(i, jeda.length);
+      return new Promise(function (r) { setTimeout(r, t); }).then(coba);
+    });
+  }
+  return coba();
+}
+
 /* ---------- Cache cepat (tampil instan dari data terakhir, lalu diperbarui dari server) ---------- */
 // Data pribadi karyawan sendiri disimpan di perangkat (localStorage); data Master hanya selama tab terbuka (sessionStorage).
 var CACHE_LOKAL = { 'me': 1, 'p.home': 1, 'p.riwayat': 1, 'p.inbox': 1, 'p.profil': 1, 'p.formData': 1, 'p.pengajuanSaya': 1 };
@@ -279,7 +295,8 @@ function cSimpan(a, p, d) { var w = cWadah(a); if (!w || !ST.token) return; try 
 function cBersih() { [0, 1].forEach(function (i) { try { var w = i ? window.sessionStorage : window.localStorage; Object.keys(w).forEach(function (k) { if (k.indexOf('hc:') === 0) w.removeItem(k); }); } catch (e) {} }); }
 function tglLokal() { var d = new Date(), z = function (n) { return (n < 10 ? '0' : '') + n; }; return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); }
 // render(data, basi): dipanggil dulu dengan data tersimpan (basi=true) bila ada, lalu dengan data terbaru dari server
-function apiSWR(a, p, render) {
+function apiSWR(a, p, render0) {
+  var nav = ST.nav, render = function (d, basi) { if (ST.nav === nav) render0(d, basi); }; // abaikan bila pengguna sudah pindah halaman
   var lama = IS_DEMO ? null : cAmbil(a, p), tampil = false;
   if (lama) { try { render(lama, true); tampil = true; } catch (e) {} }
   return api(a, p).then(function (d) { cSimpan(a, p, d); render(d, false); return d; }, function (e) {
@@ -565,7 +582,7 @@ function hitungBadgeApproval() {
 var PAGES = {};
 function bukaHalaman(k) {
   if (!PAGES[k] || !$$('[data-go="' + k + '"]').length) k = 'dashboard';
-  ST.page = k;
+  ST.page = k; ST.nav = (ST.nav || 0) + 1;
   $$('[data-go]').forEach(function (a) { a.classList.toggle('on', a.dataset.go === k); });
   $$('[data-cab]').forEach(function (a) { a.classList.toggle('on', k === 'cabang' && a.dataset.cab === ST.cab); });
   $('#ttl').textContent = judulMenu(k); $('#crumb').textContent = judulMenu(k);
@@ -1225,7 +1242,7 @@ function renderPeople() {
 }
 var PV = {};
 function pTab(t, arg) {
-  PT = t; $$('[data-pt]').forEach(function (b) { b.classList.toggle('on', b.dataset.pt === t); });
+  PT = t; ST.nav = (ST.nav || 0) + 1; $$('[data-pt]').forEach(function (b) { b.classList.toggle('on', b.dataset.pt === t); });
   try { history.replaceState(null, '', '#' + t); } catch (e) {}
   window.scrollTo(0, 0); PV[t]($('#pv'), arg);
 }
@@ -1363,7 +1380,7 @@ function alurAbsen(arah, h) {
       if (r.wajib_foto && !foto) return toast('Ambil foto wajah terlebih dahulu.', 'e');
       var b = this; busy(b, true, 'Mengirim ke server…');
       var p = { lat: lok.lat, lng: lok.lng, akurasi: lok.akurasi, idem: idem }; if (foto) p.foto = { mime: foto.mime, base64: foto.base64 };
-      api(arah === 'in' ? 'p.clockIn' : 'p.clockOut', p).then(function (res) {
+      apiUlang(arah === 'in' ? 'p.clockIn' : 'p.clockOut', p, function (n, maks) { b.textContent = 'Server sedang ramai, mengirim ulang (' + n + '/' + maks + ')…'; }).then(function (res) {
         var rec = res.record;
         B.innerHTML = '<div class="big-ic" style="background:var(--ok-bg);color:var(--ok)">' + ic('ok') + '</div><b style="font-size:18px">' + label + ' berhasil</b><p class="clock" style="font-size:34px;font-weight:700;margin:6px 0">' + esc(arah === 'in' ? rec.jam_masuk : rec.jam_pulang) + '</p>' + bStatus(rec.status) +
           (arah === 'in' && +rec.menit_telat ? '<p class="small" style="color:var(--warn)">Terlambat ' + rec.menit_telat + ' menit</p>' : '') + (arah === 'out' && rec.durasi_menit ? '<p class="small muted">Durasi kerja ' + durasi(rec.durasi_menit) + '</p>' : '') +
@@ -1477,7 +1494,7 @@ function formPengajuan(kode, lama) {
       if (j.wajib_lampiran === 'Y' && !lampiran && !lama.punya_lampiran) return toast('Lampiran wajib diunggah.', 'e');
       d.jenis = j.kode; d.idem = idem; if (lama.id) d.id = lama.id; if (lampiran) d.lampiran = lampiran;
       busy(b, true, 'Mengirim…');
-      api('p.ajukan', d).then(function (r) { m.remove(); toast(r.pengajuan.status === 'DISETUJUI' ? 'Pengajuan otomatis disetujui.' : 'Pengajuan terkirim, menunggu persetujuan.', 's'); ST.pReqSub = 'riwayat'; pTab('request', 'riwayat'); })
+      apiUlang('p.ajukan', d).then(function (r) { m.remove(); toast(r.pengajuan.status === 'DISETUJUI' ? 'Pengajuan otomatis disetujui.' : 'Pengajuan terkirim, menunggu persetujuan.', 's'); ST.pReqSub = 'riwayat'; pTab('request', 'riwayat'); })
         .catch(function (e) { toast(e.message, 'e'); busy(b, false); });
     };
   }).catch(function (e) { $('.mdl-b', m).innerHTML = '<div class="err-box"><b>Gagal memuat</b>' + esc(e.message) + '</div>'; });
