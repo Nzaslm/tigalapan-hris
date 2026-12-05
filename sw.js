@@ -1,7 +1,7 @@
 /* Tigalapan HRIS — service worker aplikasi HP.
    Tampilan aplikasi disimpan di HP agar terbuka instan; data tetap diambil dari server (Apps Script). */
-var VERSI = 'tgl-hris-93f91debd1';
-var INTI = ['./', './index.html', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+var VERSI = 'tgl-hris-cfbdf635e8';
+var INTI = ['./', './index.html', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 var CDN = ['cdn.jsdelivr.net'];
 
 self.addEventListener('install', function (e) {
