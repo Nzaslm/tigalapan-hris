@@ -1317,11 +1317,13 @@ function namaPerangkat() {
   if (/Android/.test(u)) { var m = u.match(/Android[^;)]*;\s*([^;)]+?)(?:\s+Build|\))/); return 'Android' + (m && m[1] && !/^(K|wv)$/.test(m[1].trim()) ? ' ' + m[1].trim() : ''); }
   if (/Windows/.test(u)) return 'Windows'; if (/Macintosh/.test(u)) return 'Mac'; return 'HP';
 }
+// 'ya' = sensor siap; 'coba' = browser mendukung tetapi belum pasti (kunci layar belum diatur, browser bawaan HP, dll):
+// tetap dicoba supaya HP sendiri yang meminta izin / mengajak mengatur kunci layar; false = browser tidak punya fitur ini.
 function bioDukung() {
-  if (!window.PublicKeyCredential || !navigator.credentials || !window.isSecureContext) return Promise.resolve(false);
+  if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.create || !window.isSecureContext) return Promise.resolve(false);
   try { if (window.top !== window.self) return Promise.resolve(false); } catch (e) { return Promise.resolve(false); }
-  if (!PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) return Promise.resolve(false);
-  return PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(function () { return false; });
+  if (!PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) return Promise.resolve('coba');
+  return PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(function (ada) { return ada ? 'ya' : 'coba'; }, function () { return 'coba'; });
 }
 function bioJalankan(bio) {
   if (bio.terdaftar) {
@@ -1352,9 +1354,10 @@ function alurAbsen(arah, h) {
       infoBio = dukung
         ? '<div class="card" style="margin:12px 0;text-align:left"><div class="card-b row" style="flex-wrap:nowrap;gap:12px"><div class="big-ic" style="margin:0;width:46px;height:46px;flex:none;background:var(--warn-bg);color:var(--brand-strong)">' + ic('finger') + '</div><div class="small">' +
           (bio.terdaftar ? '<b>Verifikasi sidik jari / Face ID</b><br>Setelah menekan tombol di bawah, tempelkan jari atau arahkan wajah ke HP.'
-            : '<b>Daftarkan HP ini untuk absen</b><br>Absen pertama: HP ini dicatat sebagai perangkat absen Anda. Berikutnya absen cukup dengan sidik jari / Face ID di HP ini.') + '</div></div></div>'
+            : '<b>Daftarkan HP ini untuk absen</b><br>Absen pertama: HP ini dicatat sebagai perangkat absen Anda. Berikutnya absen cukup dengan sidik jari / Face ID di HP ini.') +
+          (dukung === 'coba' ? '<br><span class="muted">HP akan meminta izin. Pilih <b>Izinkan / Lanjutkan</b>; jika diminta, atur dulu kunci layar (sidik jari / Face ID / PIN).</span>' : '') + '</div></div></div>'
         : '<div class="card" style="margin:12px 0;text-align:left;border-color:var(--serious)"><div class="card-b small"><b>Sidik jari / Face ID tidak tersedia di sini.</b><br>' +
-          (IS_GAS ? 'Buka lewat aplikasi Tigalapan HRIS di HP agar bisa memakai sidik jari / Face ID. ' : 'Aktifkan kunci layar (sidik jari / Face ID) di pengaturan HP. ') + 'Absen tetap tercatat, tetapi menunggu verifikasi HR.</div></div>';
+          (IS_GAS ? 'Buka lewat aplikasi Tigalapan HRIS di HP agar bisa memakai sidik jari / Face ID. ' : 'Browser ini belum mendukung sidik jari / Face ID. Buka link aplikasi di <b>Chrome</b> (Android) atau <b>Safari</b> (iPhone), bukan dari dalam WhatsApp/Instagram. ') + 'Absen tetap tercatat, tetapi menunggu verifikasi HR.</div></div>';
     }
     B.innerHTML = '<div class="big-ic" style="background:var(--' + (tolak ? 'crit' : ok ? 'ok' : 'serious') + '-bg);color:var(--' + (tolak ? 'crit' : ok ? 'ok' : 'serious') + ')">' + ic(ok ? 'pin' : 'alert') + '</div>' +
       '<b>' + esc(tolak ? 'Di luar area absen' : ok ? 'Lokasi terverifikasi' : r.tanpa_titik ? 'Titik cabang belum diatur' : 'Di luar area — perlu verifikasi') + '</b><p class="small">' + esc(gpsGagal ? gpsGagal + ' ' : '') + esc(r.pesan) + '</p>' +
@@ -1388,7 +1391,7 @@ function alurAbsen(arah, h) {
         busy(b, false);
         var batal = e && (e.name === 'NotAllowedError' || e.name === 'AbortError');
         $('#abFb').innerHTML = '<div class="card" style="margin-top:10px;text-align:left"><div class="card-b small"><b>' + (batal ? 'Sidik jari / Face ID dibatalkan atau tidak cocok.' : 'Sidik jari / Face ID tidak bisa dipakai.') + '</b><br>' +
-          (bio.terdaftar ? 'Coba lagi. Jika Anda memakai HP baru, minta HR Tigalapan me-reset perangkat absen Anda.' : 'Coba lagi, pastikan kunci layar sidik jari / Face ID aktif di HP.') +
+          (bio.terdaftar ? 'Coba lagi. Jika Anda memakai HP baru, minta HR Tigalapan me-reset perangkat absen Anda.' : 'Tekan <b>Konfirmasi</b> lagi lalu pilih <b>Izinkan</b>. Jika HP belum punya kunci layar: buka <b>Pengaturan → Keamanan / Face ID &amp; Kode Sandi</b>, aktifkan sidik jari / Face ID, lalu coba lagi.') +
           '<br><button class="btn sm ghost" id="abTanpa" style="margin-top:8px">Tetap absen tanpa sidik jari (perlu verifikasi HR)</button></div></div>';
         $('#abTanpa').onclick = function () { kirim(b, { tipe: 'tidak', alasan: batal ? 'verifikasi dibatalkan/tidak cocok' : 'error ' + ((e && e.name) || '') }); };
       });
