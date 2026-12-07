@@ -339,7 +339,17 @@ if (window.HRIS_PWA && 'serviceWorker' in navigator && (location.protocol === 'h
     });
   });
 }
-setInterval(function () { var c = $('#pClock'); if (c && c.dataset.lokal) { var d = new Date(), z = function (n) { return (n < 10 ? '0' : '') + n; }; c.textContent = z(d.getHours()) + ':' + z(d.getMinutes()); } }, 15000);
+// Jam beranda berdetak tiap detik mengikuti jam server (selisih jam HP dikoreksi), zona waktu cabang
+var FMT_JAM = {};
+function jamSekarang(zona) {
+  if (ST.jamOff === undefined) { try { ST.jamOff = +localStorage.getItem('hris_jamoff') || 0; } catch (e) { ST.jamOff = 0; } }
+  var z = zona || 'Asia/Makassar', f;
+  try { f = FMT_JAM[z] || (FMT_JAM[z] = new Intl.DateTimeFormat('en-GB', { timeZone: z, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })); }
+  catch (e) { var d = new Date(Date.now() + ST.jamOff), q = function (n) { return (n < 10 ? '0' : '') + n; }; return q(d.getHours()) + ':' + q(d.getMinutes()) + ':' + q(d.getSeconds()); }
+  return f.format(new Date(Date.now() + ST.jamOff)).replace(/\./g, ':');
+}
+function setJamServer(ts) { if (+ts > 0) { ST.jamOff = +ts - Date.now(); try { localStorage.setItem('hris_jamoff', String(ST.jamOff)); } catch (e) {} } }
+setInterval(function () { var c = $('#pClock'); if (c) c.textContent = jamSekarang(c.dataset.zona); }, 1000);
 
 /* ---------- UI primitives ---------- */
 function toast(msg, type) {
@@ -1264,13 +1274,15 @@ PV.home = function (el) {
   var go = function () {
     apiSWR('p.home', {}, function (h, basi) {
       if (basi && h.hari_ini !== tglLokal()) return;
+      if (!basi) { setJamServer(h.ts); if (h.bio) ST.siap = { bio: h.bio, titik: h.titik, t: Date.now() }; }
+      if (h.titik) ST.titik = h.titik;
       var a = h.absen, sudahMasuk = a && a.jam_masuk, open = h.terbuka;
       var tombol = open ? '<button class="btn primary lg" style="width:100%;background:#B4470B;border-color:#B4470B" id="bOut">Clock Out</button>' :
         sudahMasuk ? '<button class="btn lg" style="width:100%" disabled>Absensi hari ini selesai</button>' : '<button class="btn primary lg" style="width:100%" id="bIn">Clock In</button>';
       var catatan = h.libur_hari_ini && !sudahMasuk ? '<div class="small" style="margin-top:8px;color:var(--info)">Hari ini: ' + esc(h.libur_hari_ini) + '</div>' : h.cuti_hari_ini && !sudahMasuk ? '<div class="small" style="margin-top:8px;color:var(--info)">Anda tercatat ' + esc((STL[h.cuti_hari_ini] || [h.cuti_hari_ini])[0]) + ' hari ini.</div>' : '';
       var svc = [['in', 'Absensi', 'clock'], ['CUTI_TAHUNAN', 'Cuti', 'cal'], ['IZIN', 'Izin', 'file'], ['SAKIT', 'Sakit', 'heart'], ['LEMBUR', 'Lembur', 'clock'], ['KOREKSI', 'Koreksi Absen', 'edit'], ['DINAS', 'Dinas', 'plane'], ['tim', 'Persetujuan Tim', 'team'], ['riwayat', 'Riwayat Absen', 'cal'], ['inbox', 'Pengumuman', 'mega'], ['all', 'Semua Layanan', 'dash']]
         .filter(function (s) { return s[0] !== 'tim' || h.tim_pending; }).filter(function (s) { return ['in', 'tim', 'riwayat', 'inbox', 'all'].indexOf(s[0]) >= 0 || ST.me.jenis.some(function (j) { return j.kode === s[0]; }); });
-      el.innerHTML = pHeader(h) + '<div class="p-body"><div class="card att"><div class="row"><div><div class="tgl">' + tglPanjang(h.hari_ini) + '</div><div class="clock" id="pClock">' + esc(h.jam_server) + '</div></div><div class="sp"></div>' +
+      el.innerHTML = pHeader(h) + '<div class="p-body"><div class="card att"><div class="row"><div><div class="tgl">' + tglPanjang(h.hari_ini) + '</div><div class="clock" id="pClock" data-zona="' + esc(h.zona) + '">' + jamSekarang(h.zona) + '</div></div><div class="sp"></div>' +
         (a ? bStatus(a.status) : h.cuti_hari_ini ? bStatus(h.cuti_hari_ini) : h.libur_hari_ini ? bStatus('LIBUR') : '<span class="bd muted">Belum absen</span>') + '</div>' +
         '<div class="info"><div>Jadwal<b>' + esc(h.jadwal.masuk) + ' – ' + esc(h.jadwal.pulang) + '</b><span class="muted">' + esc(h.jadwal.kode ? h.jadwal.nama : 'Jam kerja cabang') + '</span></div><div>Lokasi kerja<b>' + esc(h.cabang.nama) + '</b><span class="muted">' + esc(h.zona.replace('Asia/', '')) + '</span></div>' +
         '<div>Masuk<b>' + esc((open || a || {}).jam_masuk || '--:--') + '</b>' + ((open || a) && +(open || a).menit_telat ? '<span style="color:var(--warn)">Telat ' + (open || a).menit_telat + ' menit</span>' : '') + '</div><div>Pulang<b>' + esc((a || {}).jam_pulang || '--:--') + '</b>' + (a && a.durasi_menit ? '<span class="muted">' + durasi(a.durasi_menit) + '</span>' : '') + '</div></div>' +
@@ -1284,11 +1296,12 @@ PV.home = function (el) {
       $('#pBell').onclick = function () { pTab('inbox'); };
       if ($('#bIn')) $('#bIn').onclick = function () { alurAbsen('in', h); };
       if ($('#bOut')) $('#bOut').onclick = function () { alurAbsen('out', h); };
-      if (basi) { $$('#bIn,#bOut', el).forEach(function (b) { b.disabled = true; b.textContent = basi === 'offline' ? 'Tidak ada koneksi — absen butuh internet' : 'Memperbarui status absen…'; }); $('#pClock').dataset.lokal = '1'; }
+      if (basi === 'offline') $$('#bIn,#bOut', el).forEach(function (b) { b.disabled = true; b.textContent = 'Tidak ada koneksi — absen butuh internet'; });
+      else if (basi) { var sy = document.createElement('div'); sy.className = 'small muted'; sy.style.cssText = 'margin-top:8px;text-align:center'; sy.innerHTML = '<span class="spin" style="width:12px;height:12px;border-width:2px;display:inline-block;vertical-align:-2px;margin:0 6px 0 0"></span>Menyinkronkan data terbaru…'; $('.att', el).appendChild(sy); }
       $$('[data-svc]', el).forEach(function (b) {
         b.onclick = function () {
           var s = b.dataset.svc;
-          if (s === 'in' && basi) return toast('Tunggu sebentar, status absen sedang diperbarui.');
+          if (s === 'in' && basi === 'offline') return toast('Tidak ada koneksi — absen butuh internet.', 'e');
           if (s === 'in') return open ? alurAbsen('out', h) : sudahMasuk ? toast('Absensi hari ini sudah lengkap.') : alurAbsen('in', h);
           if (s === 'tim') return pTab('request', 'tim'); if (s === 'riwayat') return pTab('activity'); if (s === 'inbox') return pTab('inbox'); if (s === 'all') return pTab('request', 'ajukan');
           formPengajuan(s);
@@ -1299,13 +1312,43 @@ PV.home = function (el) {
   };
   go();
 };
+// Ambil posisi secepatnya: selesai begitu akurasi <= 25 m, atau pakai posisi terbaik setelah 4 detik (maks 15 detik)
 function ambilGPS() {
   return new Promise(function (res, rej) {
     if (!navigator.geolocation) return rej(new Error('Perangkat tidak mendukung GPS.'));
-    navigator.geolocation.getCurrentPosition(function (p) { res({ lat: p.coords.latitude, lng: p.coords.longitude, akurasi: p.coords.accuracy }); },
-      function (e) { rej(new Error(e.code === 1 ? 'Izin lokasi ditolak. Aktifkan izin lokasi untuk aplikasi/browser ini.' : e.code === 3 ? 'GPS terlalu lama merespons. Coba di area terbuka.' : 'Lokasi tidak bisa dibaca.')); },
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    var best = null, done = false, wid = null, t1, t2;
+    var akhir = function (x, e) { if (done) return; done = true; try { navigator.geolocation.clearWatch(wid); } catch (z) {} clearTimeout(t1); clearTimeout(t2); if (x) res(x); else rej(e); };
+    var pesan = function (e) { return new Error(e && e.code === 1 ? 'Izin lokasi ditolak. Aktifkan izin lokasi untuk aplikasi/browser ini.' : e && e.code === 3 ? 'GPS terlalu lama merespons. Coba di area terbuka.' : 'Lokasi tidak bisa dibaca.'); };
+    try {
+      wid = navigator.geolocation.watchPosition(function (p) {
+        var x = { lat: p.coords.latitude, lng: p.coords.longitude, akurasi: p.coords.accuracy };
+        if (!best || x.akurasi < best.akurasi) best = x;
+        if (x.akurasi <= 25) akhir(x);
+      }, function (e) { if (best) akhir(best); else if (e.code === 1 || e.code === 2) akhir(null, pesan(e)); }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 });
+    } catch (e) { return rej(pesan(e)); }
+    t1 = setTimeout(function () { if (best) akhir(best); }, 4000);
+    t2 = setTimeout(function () { akhir(best, pesan({ code: 3 })); }, 15000);
   });
+}
+// Hitung jarak & status lokasi langsung di HP (server tetap menghitung ulang saat absen disimpan)
+function jarakM(a1, o1, a2, o2) { var R = 6371000, r = Math.PI / 180, dA = (a2 - a1) * r, dO = (o2 - o1) * r, x = Math.pow(Math.sin(dA / 2), 2) + Math.cos(a1 * r) * Math.cos(a2 * r) * Math.pow(Math.sin(dO / 2), 2); return Math.round(2 * R * Math.asin(Math.sqrt(x))); }
+function lokasiLokal(t, lok) {
+  var r = { akurasi: lok.akurasi ? Math.round(lok.akurasi) : '', jarak: '', radius: t.radius, luar: false, tolak: false, pesan: '' };
+  if (!t.ada) { r.tanpa_titik = true; r.pesan = 'Titik lokasi cabang belum diatur HR, lokasi tetap dicatat.'; return r; }
+  if (lok.lat === undefined || lok.lat === null) { r.luar = true; r.tolak = t.tolak; r.pesan = t.tolak ? 'GPS wajib aktif untuk absen di cabang ini.' : 'Lokasi tidak terbaca. Absen akan menunggu verifikasi HR.'; return r; }
+  r.jarak = jarakM(lok.lat, lok.lng, t.lat, t.lng);
+  if (r.jarak > t.radius) {
+    r.luar = true; r.tolak = t.tolak;
+    r.pesan = 'Anda berada ' + r.jarak + ' m dari ' + t.nama + ' (batas ' + t.radius + ' m).' + (lok.akurasi > t.radius ? ' Akurasi GPS rendah (±' + Math.round(lok.akurasi) + ' m), coba di area terbuka.' : '') + (t.tolak ? ' Absen tidak bisa dilakukan; ajukan Koreksi Absensi bila ada kendala.' : ' Absen akan menunggu verifikasi HR.');
+  } else r.pesan = 'Lokasi sesuai (' + r.jarak + ' m dari titik cabang).';
+  return r;
+}
+// Setelah absen berhasil: perbarui beranda tersimpan seketika (tanpa menunggu server)
+function absenKeBeranda(arah, rec) {
+  var h0 = cAmbil('p.home', {}); if (!h0 || !rec) return;
+  var h2 = JSON.parse(JSON.stringify(h0));
+  if (arah === 'in') { h2.absen = rec; h2.terbuka = rec; } else { if (rec.tanggal === h2.hari_ini) h2.absen = rec; h2.terbuka = null; }
+  h2.bio = null; cSimpan('p.home', {}, h2);
 }
 /* ---------- Sidik jari / Face ID (WebAuthn / passkey) ----------
    Sidik jari/wajah diperiksa oleh HP sendiri; aplikasi hanya menerima tanda tangan digital yang dicek server. */
@@ -1325,27 +1368,38 @@ function bioDukung() {
   if (!PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) return Promise.resolve('coba');
   return PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(function (ada) { return ada ? 'ya' : 'coba'; }, function () { return 'coba'; });
 }
+function bantuanPasskey() {
+  return IS_IOS
+    ? 'Tekan <b>Konfirmasi</b> lagi. Bila muncul <b>"Failed to add passkey"</b>: buka <b>Pengaturan → [nama Anda] → iCloud → Kata Sandi &amp; Rantai Kunci</b> → aktifkan, dan di <b>Pengaturan → Umum → IsiOtomatis &amp; Kata Sandi</b> pilih <b>Kata Sandi (iCloud)</b>. Pastikan Face ID / kode sandi HP aktif.'
+    : 'Tekan <b>Konfirmasi</b> lagi. Bila muncul <b>"Failed to add passkey"</b>: buka <b>Pengaturan → Google → Isi otomatis / Pengelola Sandi</b> dan pilih <b>Google</b> sebagai layanan sandi (bukan Samsung Pass / aplikasi lain), pastikan akun Google aktif dan kunci layar sidik jari / PIN sudah diatur.';
+}
 function bioJalankan(bio) {
   if (bio.terdaftar) {
-    return navigator.credentials.get({ publicKey: { challenge: u2b(bio.tantangan), rpId: bio.rp_id, userVerification: 'required', timeout: 60000,
+    return navigator.credentials.get({ publicKey: { challenge: u2b(bio.tantangan), rpId: bio.rp_id, userVerification: 'required', timeout: 60000, hints: ['client-device'],
       allowCredentials: [{ type: 'public-key', id: u2b(bio.cred_id), transports: ['internal', 'hybrid'] }] } })
       .then(function (c) { return { tipe: 'verif', id: b2u(c.rawId), clientDataJSON: b2u(c.response.clientDataJSON), authenticatorData: b2u(c.response.authenticatorData), signature: b2u(c.response.signature) }; });
   }
   return navigator.credentials.create({ publicKey: { challenge: u2b(bio.tantangan), rp: { name: 'Tigalapan HRIS', id: location.hostname },
     user: { id: u2b(bio.id_user), name: ST.me.user.id_karyawan, displayName: bio.nama || ST.me.user.nama }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-    authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' }, attestation: 'none', timeout: 60000 } })
+    authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged', requireResidentKey: false },
+    hints: ['client-device'], attestation: 'none', timeout: 60000 } })
     .then(function (c) { return { tipe: 'daftar', id: b2u(c.rawId), clientDataJSON: b2u(c.response.clientDataJSON), attestationObject: b2u(c.response.attestationObject), perangkat: namaPerangkat() }; });
 }
 function alurAbsen(arah, h) {
   var idem = uid(), lok = null, label = arah === 'in' ? 'Clock In' : 'Clock Out';
   var m = modal({ title: label, body: '<div id="abBody" style="text-align:center"><div class="spin"></div><p>Mengambil lokasi GPS…</p><p class="small muted">Lokasi hanya diambil saat absen.</p></div>', noFocus: true });
   var B = $('#abBody', m);
+  // tantangan sidik jari & titik cabang diambil paralel dengan GPS (biasanya sudah ada dari beranda)
+  var siap = ST.siap && ST.siap.bio && Date.now() - ST.siap.t < 20 * 60000 ? Promise.resolve(ST.siap)
+    : api('p.siapAbsen').then(function (x) { setJamServer(x.ts); return { bio: x.bio, titik: x.titik, t: Date.now() }; }, function (e) { if (e.code === 'AUTH') throw e; return null; });
+  ST.siap = null; // tiap tantangan sekali pakai
   Promise.all([ambilGPS().catch(function (e) {
     if (IS_DEMO && window.DEMO_KOORDINAT) { var c = DEMO_KOORDINAT[ST.me.user.cabang] || [0, 0]; toast('Demo: GPS browser tidak tersedia, memakai lokasi simulasi cabang.'); return { lat: c[0] + 0.0002, lng: c[1] + 0.0001, akurasi: 15, simulasi: true }; }
     return { gagal: e.message };
-  }), bioDukung()]).then(function (x) {
-    var g = x[0]; lok = g.gagal ? {} : g;
-    return api('p.cekLokasi', lok).then(function (r) { tampil(r, g.gagal, x[1]); });
+  }), bioDukung(), siap]).then(function (x) {
+    var g = x[0], sp = x[2]; lok = g.gagal ? {} : g;
+    if (sp && sp.titik) { var r = lokasiLokal(sp.titik, lok); r.bio = sp.bio; return tampil(r, g.gagal, x[1]); }
+    return api('p.cekLokasi', lok).then(function (r) { tampil(r, g.gagal, x[1]); }); // server versi lama
   }).catch(function (e) { B.innerHTML = '<div class="big-ic" style="background:var(--crit-bg);color:var(--crit)">' + ic('alert') + '</div><b>' + esc(e.message) + '</b><br><br><button class="btn" id="abX">Tutup</button>'; $('#abX').onclick = function () { m.close(); }; });
   function tampil(r, gpsGagal, dukung) {
     var ok = !r.luar && !r.tanpa_titik, tolak = r.tolak, bio = r.bio || {}, pakaiBio = (bio.wajib || bio.terdaftar) && !!bio.tantangan;
@@ -1370,6 +1424,7 @@ function alurAbsen(arah, h) {
       var p = { lat: lok.lat, lng: lok.lng, akurasi: lok.akurasi, idem: idem }; if (payloadBio) p.bio = payloadBio;
       apiUlang(arah === 'in' ? 'p.clockIn' : 'p.clockOut', p, function (n, maks) { b.textContent = 'Server sedang ramai, mengirim ulang (' + n + '/' + maks + ')…'; }).then(function (res) {
         var rec = res.record, tanpaBio = (arah === 'in' ? rec.bio_masuk : rec.bio_pulang) === 'TIDAK';
+        setJamServer(res.ts); absenKeBeranda(arah, rec);
         B.innerHTML = '<div class="big-ic" style="background:var(--ok-bg);color:var(--ok)">' + ic('ok') + '</div><b style="font-size:18px">' + label + ' berhasil</b><p class="clock" style="font-size:34px;font-weight:700;margin:6px 0">' + esc(arah === 'in' ? rec.jam_masuk : rec.jam_pulang) + '</p>' + bStatus(rec.status) +
           (arah === 'in' && +rec.menit_telat ? '<p class="small" style="color:var(--warn)">Terlambat ' + rec.menit_telat + ' menit</p>' : '') + (arah === 'out' && rec.durasi_menit ? '<p class="small muted">Durasi kerja ' + durasi(rec.durasi_menit) + '</p>' : '') +
           (payloadBio && payloadBio.tipe === 'daftar' ? '<p class="small" style="color:var(--ok)">' + ic('finger', 'width=14 height=14') + ' HP ini sudah terdaftar untuk absen sidik jari / Face ID.</p>' : '') +
@@ -1380,6 +1435,7 @@ function alurAbsen(arah, h) {
         busy(b, false);
         if (/kedaluwarsa|habis/i.test(e.message)) { $('#abFb').innerHTML = '<p class="small" style="color:var(--crit)">' + esc(e.message) + ' Tekan <b>Ulangi</b>.</p>'; b.disabled = true; return; }
         toast(e.message, 'e');
+        if (/sudah clock (in|out)|Belum ada clock in/i.test(e.message)) { m.remove(); pTab('home'); } // status di HP tertinggal: muat ulang
       });
     }
     if ($('#abGo')) $('#abGo').onclick = function () {
@@ -1391,7 +1447,7 @@ function alurAbsen(arah, h) {
         busy(b, false);
         var batal = e && (e.name === 'NotAllowedError' || e.name === 'AbortError');
         $('#abFb').innerHTML = '<div class="card" style="margin-top:10px;text-align:left"><div class="card-b small"><b>' + (batal ? 'Sidik jari / Face ID dibatalkan atau tidak cocok.' : 'Sidik jari / Face ID tidak bisa dipakai.') + '</b><br>' +
-          (bio.terdaftar ? 'Coba lagi. Jika Anda memakai HP baru, minta HR Tigalapan me-reset perangkat absen Anda.' : 'Tekan <b>Konfirmasi</b> lagi lalu pilih <b>Izinkan</b>. Jika HP belum punya kunci layar: buka <b>Pengaturan → Keamanan / Face ID &amp; Kode Sandi</b>, aktifkan sidik jari / Face ID, lalu coba lagi.') +
+          (bio.terdaftar ? 'Coba lagi. Jika Anda memakai HP baru, minta HR Tigalapan me-reset perangkat absen Anda.' : bantuanPasskey()) +
           '<br><button class="btn sm ghost" id="abTanpa" style="margin-top:8px">Tetap absen tanpa sidik jari (perlu verifikasi HR)</button></div></div>';
         $('#abTanpa').onclick = function () { kirim(b, { tipe: 'tidak', alasan: batal ? 'verifikasi dibatalkan/tidak cocok' : 'error ' + ((e && e.name) || '') }); };
       });
